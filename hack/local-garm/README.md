@@ -1,0 +1,52 @@
+<!-- SPDX-License-Identifier: MIT -->
+
+# Local `garm-server` + `garm-operator` on kind
+
+Builds your local `garm` working tree (including uncommitted changes) and deploys it into the `kind-garm-operator` cluster so `garm-operator` (running via Tilt) can reconcile directly against it.
+
+## Prerequisites
+
+1. Start the kind cluster, local registry (`localhost:5000`), and `garm-operator` from the `garm-operator` repo root:
+   ```bash
+   make tilt-up
+   ```
+
+## Deploy `garm-server`
+
+### Mode 1: Dummy provider only (fast build, no real runner pods)
+Best for testing API/CRD reconciliation (e.g., `Pool`, `ScaleSet`, `runnerSchedule`):
+
+```bash
+./hack/local-garm/deploy.sh
+```
+
+This registers a stateful `dummy` provider (`providerName: dummy` in your `Pool` / `ScaleSet` CRs).
+
+### Mode 2: Dummy + `garm-provider-k8s` (real k8s runner pods)
+Builds `mercedes-benz/garm-provider-k8s` into the image and enables both `dummy` and `k8s` providers (runner pods launch in namespace `garm-runners`):
+
+```bash
+./hack/local-garm/deploy.sh --with-k8s-provider
+```
+
+Use `providerName: k8s` and `flavor: default` in your `Pool` / `ScaleSet` CRs.
+
+## Iterating on `garm` changes
+
+After editing files in `/Users/austintalbot/src/garm`, re-run `./hack/local-garm/deploy.sh` (with `--with-k8s-provider` if using k8s runners). It rebuilds `localhost:5000/garm:local`, pushes to the kind registry, and restarts `deploy/garm-server`.
+
+Note: `garm-server` uses an `emptyDir` SQLite DB, so restarting the pod gives a clean database and `garm-operator` will automatically re-initialize (`first-run`) and re-reconcile CRs.
+
+## Inspecting with `garm-cli`
+
+Port-forward `garm-server`:
+
+```bash
+kubectl --context kind-garm-operator -n garm-server port-forward svc/garm-server 9997:9997
+```
+
+Then log in using the credentials from `config/overlays/local/manager_patch.yaml` (or run `garm-cli` directly inside the pod):
+
+```bash
+kubectl --context kind-garm-operator -n garm-server exec -it deploy/garm-server -- /bin/garm-cli --help
+```
