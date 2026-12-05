@@ -87,7 +87,9 @@ The full configuration parsing documentation can be found in the [configuration 
 
 The CRD documentation can be also seen via [docs.crds.dev](https://doc.crds.dev/github.com/mercedes-benz/garm-operator).
 
-Folder `config/samples` contains few basic examples of `Pools`, `Images` and corresponding `Repositories`, `Organizations` or `Enterprises`.
+Folder `config/samples` contains few basic examples of `Pools`, `ScaleSets`, `Images` and corresponding `Repositories`, `Organizations` or `Enterprises`.
+
+For recurring weekly runner scaling schedules across `Pool` and `ScaleSet`, see the [runner schedules guide](./docs/runner-schedules.md).
 
 ## 💻 Development
 

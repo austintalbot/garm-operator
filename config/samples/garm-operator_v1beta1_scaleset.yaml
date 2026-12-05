@@ -1,0 +1,34 @@
+apiVersion: garm-operator.mercedes-benz.com/v1beta1
+kind: ScaleSet
+metadata:
+  name: ubuntu-amd64-scaleset
+spec:
+  githubScopeRef:
+    apiGroup: garm-operator.mercedes-benz.com
+    kind: Organization
+    name: github-actions
+  providerName: openstack
+  image: runner-default
+  flavor: medium
+  osType: linux
+  osArch: amd64
+  maxRunners: 10
+  minIdleRunners: 0
+  runnerBootstrapTimeout: 20
+  labels:
+    - garm
+    - linux-amd64
+  enabled: true
+  deletionPolicy: Delete
+  runnerSchedule:
+    timeZone: UTC
+    ranges:
+      - days: [Monday, Tuesday, Wednesday, Thursday, Friday]
+        start: "08:00"
+        end: "18:00"
+        minIdleRunners: 4
+        maxRunners: 20
+      - days: [Saturday, Sunday]
+        start: "00:00"
+        end: "23:59"
+        enabled: false

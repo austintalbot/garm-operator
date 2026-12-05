@@ -47,6 +47,13 @@ func (r *PoolValidator) ValidateCreate(_ context.Context, pool *Pool) (admission
 		)
 	}
 
+	if err := validateRunnerSchedule(pool); err != nil {
+		return nil, apierrors.NewInvalid(schema.GroupKind{Group: GroupVersion.Group, Kind: "Pool"}, // nolint:goconst
+			pool.Name,
+			field.ErrorList{err},
+		)
+	}
+
 	return nil, nil
 }
 
@@ -70,6 +77,13 @@ func (r *PoolValidator) ValidateUpdate(_ context.Context, oldPool *Pool, pool *P
 	}
 
 	if err := validateGitHubScope(pool, oldPool); err != nil {
+		return nil, apierrors.NewInvalid(schema.GroupKind{Group: GroupVersion.Group, Kind: "Pool"}, // nolint:goconst
+			pool.Name,
+			field.ErrorList{err},
+		)
+	}
+
+	if err := validateRunnerSchedule(pool); err != nil {
 		return nil, apierrors.NewInvalid(schema.GroupKind{Group: GroupVersion.Group, Kind: "Pool"}, // nolint:goconst
 			pool.Name,
 			field.ErrorList{err},
@@ -135,5 +149,19 @@ func validateGitHubScope(pool, oldPool *Pool) *field.Error {
 		)
 	}
 
+	return nil
+}
+
+func validateRunnerSchedule(pool *Pool) *field.Error {
+	if pool.Spec.RunnerSchedule == nil {
+		return nil
+	}
+	if err := pool.Spec.RunnerSchedule.Validate(pool.Spec.MinIdleRunners, pool.Spec.MaxRunners); err != nil {
+		return field.Invalid(
+			field.NewPath("spec").Child("runnerSchedule"),
+			pool.Spec.RunnerSchedule,
+			err.Error(),
+		)
+	}
 	return nil
 }

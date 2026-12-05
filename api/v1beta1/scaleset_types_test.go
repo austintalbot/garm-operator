@@ -7,6 +7,7 @@ import (
 
 	commonParams "github.com/cloudbase/garm-provider-common/params"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/utils/ptr"
 )
 
 func validScaleSetSpec() ScaleSetSpec {
@@ -114,5 +115,30 @@ func TestScaleSet_InitializeConditions(t *testing.T) {
 	s.InitializeConditions()
 	if len(s.Status.Conditions) == 0 {
 		t.Fatal("expected Ready condition to be initialized")
+	}
+}
+
+func TestScaleSetValidate_RunnerSchedule(t *testing.T) {
+	spec := validScaleSetSpec()
+	spec.RunnerSchedule = &RunnerSchedule{
+		TimeZone: "UTC",
+		Ranges: []RunnerScheduleRange{
+			{
+				Days:           []string{"Monday", "Tuesday"},
+				Start:          "08:00",
+				End:            "18:00",
+				MinIdleRunners: ptr.To(uint(5)),
+				MaxRunners:     ptr.To(uint(15)),
+				Enabled:        ptr.To(true),
+			},
+		},
+	}
+	if err := spec.Validate(); err != nil {
+		t.Fatalf("expected valid runnerSchedule to be accepted, got %v", err)
+	}
+
+	spec.RunnerSchedule.Ranges[0].MinIdleRunners = ptr.To(uint(20))
+	if err := spec.Validate(); err == nil {
+		t.Fatal("expected runnerSchedule with minIdleRunners > maxRunners to fail")
 	}
 }

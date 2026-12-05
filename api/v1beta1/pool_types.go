@@ -43,6 +43,10 @@ type PoolSpec struct {
 
 	// +optional
 	RunnerPrefix string `json:"runnerPrefix"`
+
+	// RunnerSchedule defines optional weekly schedule overrides for minIdleRunners, maxRunners, and enabled.
+	// +optional
+	RunnerSchedule *RunnerSchedule `json:"runnerSchedule,omitempty"`
 }
 
 // PoolStatus defines the observed state of Pool
@@ -50,6 +54,10 @@ type PoolStatus struct {
 	ID                     string `json:"id"`
 	LongRunningIdleRunners uint   `json:"longRunningIdleRunners"`
 	Selector               string `json:"selector"`
+
+	// Schedule reports the effective scaling configuration when spec.runnerSchedule is configured.
+	// +optional
+	Schedule *RunnerScheduleStatus `json:"schedule,omitempty"`
 
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
@@ -75,6 +83,7 @@ func (p *Pool) GetConditions() []metav1.Condition {
 //+kubebuilder:resource:path=pools,scope=Namespaced,categories=garm
 //+kubebuilder:printcolumn:name="ID",type=string,JSONPath=`.status.id`
 //+kubebuilder:printcolumn:name="MinIdleRunners",type=string,JSONPath=`.spec.minIdleRunners`
+//+kubebuilder:printcolumn:name="EffectiveMinIdle",type=string,JSONPath=`.status.schedule.effectiveMinIdleRunners`,priority=1
 //+kubebuilder:printcolumn:name="MaxRunners",type=string,JSONPath=`.spec.maxRunners`
 //+kubebuilder:printcolumn:name="ImageName",type=string,JSONPath=`.spec.imageName`,priority=1
 //+kubebuilder:printcolumn:name="Flavor",type=string,JSONPath=`.spec.flavor`,priority=1

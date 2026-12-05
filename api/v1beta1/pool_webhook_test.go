@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/utils/ptr"
 )
 
 func Test_validateProviderName(t *testing.T) {
@@ -217,6 +218,85 @@ func Test_validateGitHubScope(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := validateGitHubScope(tt.args.pool, tt.args.oldPool); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("validateGitHubScope() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func Test_validateRunnerSchedule(t *testing.T) {
+	tests := []struct {
+		name    string
+		pool    *Pool
+		wantErr bool
+	}{
+		{
+			name: "nil schedule is valid",
+			pool: &Pool{
+				Spec: PoolSpec{MinIdleRunners: 1, MaxRunners: 5},
+			},
+			wantErr: false,
+		},
+		{
+			name: "valid schedule",
+			pool: &Pool{
+				Spec: PoolSpec{
+					MinIdleRunners: 1,
+					MaxRunners:     10,
+					RunnerSchedule: &RunnerSchedule{
+						TimeZone: "UTC",
+						Ranges: []RunnerScheduleRange{
+							{
+								Days:           []string{"Monday"},
+								Start:          "08:00",
+								End:            "18:00",
+								MinIdleRunners: ptr.To(uint(5)),
+								MaxRunners:     ptr.To(uint(12)),
+								Enabled:        ptr.To(true),
+							},
+						},
+					},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "invalid timezone rejected",
+			pool: &Pool{
+				Spec: PoolSpec{
+					MinIdleRunners: 1,
+					MaxRunners:     10,
+					RunnerSchedule: &RunnerSchedule{
+						TimeZone: "Local",
+						Ranges: []RunnerScheduleRange{
+							{Days: []string{"Monday"}, Start: "08:00", End: "18:00", Enabled: ptr.To(false)},
+						},
+					},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "baseline minIdle above range maxRunners rejected",
+			pool: &Pool{
+				Spec: PoolSpec{
+					MinIdleRunners: 5,
+					MaxRunners:     10,
+					RunnerSchedule: &RunnerSchedule{
+						Ranges: []RunnerScheduleRange{
+							{Days: []string{"Monday"}, Start: "08:00", End: "18:00", MaxRunners: ptr.To(uint(3))},
+						},
+					},
+				},
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := validateRunnerSchedule(tt.pool)
+			if (got != nil) != tt.wantErr {
+				t.Errorf("validateRunnerSchedule() = %v, wantErr %v", got, tt.wantErr)
 			}
 		})
 	}

@@ -38,6 +38,7 @@ import (
 	"github.com/mercedes-benz/garm-operator/pkg/event"
 	"github.com/mercedes-benz/garm-operator/pkg/finalizers"
 	scaleSetUtil "github.com/mercedes-benz/garm-operator/pkg/scalesets"
+	"github.com/mercedes-benz/garm-operator/pkg/schedule"
 )
 
 // drainRequeueInterval is how often a scale set that is waiting for busy
@@ -58,6 +59,7 @@ type ScaleSetReconciler struct {
 	Recorder       events.EventRecorder
 	ScaleSetClient garmClient.ScaleSetClient
 	InstanceClient garmClient.InstanceClient
+	Now            func() time.Time
 }
 
 //+kubebuilder:rbac:groups=core,resources=events,verbs=create;patch
@@ -93,6 +95,7 @@ func (r *ScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (r
 	// skips validation so an invalid object can always release its finalizer.
 	if !deleting {
 		if err := set.Spec.Validate(); err != nil {
+			set.Status.Schedule = nil
 			log.Info("ScaleSet spec is invalid, waiting for a change", "reason", err.Error())
 			conditions.MarkFalse(set, conditions.ReadyCondition, conditions.InvalidSpecReason, err.Error())
 			if uerr := r.Status().Update(ctx, set); uerr != nil {
@@ -135,7 +138,52 @@ func (r *ScaleSetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (r
 	if deleting {
 		return r.reconcileDelete(ctx, scaleSetClient, instanceClient, set)
 	}
-	return r.reconcileNormal(ctx, scaleSetClient, instanceClient, set)
+
+	now := time.Now()
+	if r.Now != nil {
+		now = r.Now()
+	}
+
+	base := schedule.Baseline{
+		MinIdleRunners: set.Spec.MinIdleRunners,
+		MaxRunners:     set.Spec.MaxRunners,
+		Enabled:        set.Spec.Enabled,
+	}
+	eff, err := schedule.Evaluate(base, set.Spec.RunnerSchedule, now)
+	if err != nil {
+		set.Status.Schedule = nil
+		conditions.MarkFalse(set, conditions.ReadyCondition, conditions.InvalidSpecReason, err.Error())
+		return ctrl.Result{}, nil
+	}
+
+	nextTransition, err := schedule.NextTransitionTime(set.Spec.RunnerSchedule, now)
+	if err != nil {
+		set.Status.Schedule = nil
+		conditions.MarkFalse(set, conditions.ReadyCondition, conditions.InvalidSpecReason, err.Error())
+		return ctrl.Result{}, nil
+	}
+	set.Status.Schedule = schedule.Status(set.Spec.RunnerSchedule, eff, nextTransition)
+
+	effective := set.DeepCopy()
+	effective.Spec.MinIdleRunners = eff.MinIdleRunners
+	effective.Spec.MaxRunners = eff.MaxRunners
+	effective.Spec.Enabled = eff.Enabled
+
+	result, err := r.reconcileNormal(ctx, scaleSetClient, instanceClient, effective)
+	set.Status.ID = effective.Status.ID
+	set.Status.Enabled = effective.Status.Enabled
+	set.Status.Conditions = effective.Status.Conditions
+	if err != nil {
+		return result, err
+	}
+
+	if delay := schedule.RequeueDelay(nextTransition, now); delay > 0 {
+		if result.RequeueAfter == 0 || delay < result.RequeueAfter {
+			result.RequeueAfter = delay
+		}
+	}
+
+	return result, nil
 }
 
 func (r *ScaleSetReconciler) reconcileNormal(ctx context.Context, scaleSetClient garmClient.ScaleSetClient, instanceClient garmClient.InstanceClient, set *garmoperatorv1beta1.ScaleSet) (ctrl.Result, error) {
