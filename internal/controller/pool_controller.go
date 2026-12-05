@@ -37,14 +37,18 @@ import (
 	"github.com/mercedes-benz/garm-operator/pkg/finalizers"
 	poolUtil "github.com/mercedes-benz/garm-operator/pkg/pools"
 	runnerUtil "github.com/mercedes-benz/garm-operator/pkg/runners"
+	"github.com/mercedes-benz/garm-operator/pkg/schedule"
 	"github.com/mercedes-benz/garm-operator/pkg/tags"
 )
 
 // PoolReconciler reconciles a Pool object
 type PoolReconciler struct {
 	client.Client
-	Scheme   *runtime.Scheme
-	Recorder events.EventRecorder
+	Scheme         *runtime.Scheme
+	Recorder       events.EventRecorder
+	PoolClient     garmClient.PoolClient
+	InstanceClient garmClient.InstanceClient
+	Now            func() time.Time
 }
 
 const (
@@ -82,9 +86,15 @@ func (r *PoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res c
 		return ctrl.Result{}, err
 	}
 
-	poolClient := garmClient.NewPoolClient()
+	poolClient := r.PoolClient
+	if poolClient == nil {
+		poolClient = garmClient.NewPoolClient()
+	}
 
-	instanceClient := garmClient.NewInstanceClient()
+	instanceClient := r.InstanceClient
+	if instanceClient == nil {
+		instanceClient = garmClient.NewInstanceClient()
+	}
 
 	// Initialize conditions to unknown if not set already
 	pool.InitializeConditions()
@@ -105,7 +115,54 @@ func (r *PoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (res c
 		return r.reconcileDelete(ctx, poolClient, pool, instanceClient)
 	}
 
-	return r.reconcileNormal(ctx, poolClient, pool, instanceClient)
+	now := time.Now()
+	if r.Now != nil {
+		now = r.Now()
+	}
+
+	base := schedule.Baseline{
+		MinIdleRunners: pool.Spec.MinIdleRunners,
+		MaxRunners:     pool.Spec.MaxRunners,
+		Enabled:        pool.Spec.Enabled,
+	}
+	eff, err := schedule.Evaluate(base, pool.Spec.RunnerSchedule, now)
+	if err != nil {
+		pool.Status.Schedule = nil
+		conditions.MarkFalse(pool, conditions.ReadyCondition, conditions.InvalidSpecReason, err.Error())
+		r.errorLog(ctx, pool, err)
+		return ctrl.Result{}, nil
+	}
+
+	nextTransition, err := schedule.NextTransitionTime(pool.Spec.RunnerSchedule, now)
+	if err != nil {
+		pool.Status.Schedule = nil
+		conditions.MarkFalse(pool, conditions.ReadyCondition, conditions.InvalidSpecReason, err.Error())
+		r.errorLog(ctx, pool, err)
+		return ctrl.Result{}, nil
+	}
+	pool.Status.Schedule = schedule.Status(pool.Spec.RunnerSchedule, eff, nextTransition)
+
+	effective := pool.DeepCopy()
+	effective.Spec.MinIdleRunners = eff.MinIdleRunners
+	effective.Spec.MaxRunners = eff.MaxRunners
+	effective.Spec.Enabled = eff.Enabled
+
+	result, err := r.reconcileNormal(ctx, poolClient, effective, instanceClient)
+	pool.Status.ID = effective.Status.ID
+	pool.Status.LongRunningIdleRunners = effective.Status.LongRunningIdleRunners
+	pool.Status.Selector = effective.Status.Selector
+	pool.Status.Conditions = effective.Status.Conditions
+	if err != nil {
+		return result, err
+	}
+
+	if delay := schedule.RequeueDelay(nextTransition, now); delay > 0 {
+		if result.RequeueAfter == 0 || delay < result.RequeueAfter {
+			result.RequeueAfter = delay
+		}
+	}
+
+	return result, nil
 }
 
 func (r *PoolReconciler) reconcileNormal(ctx context.Context, poolClient garmClient.PoolClient, pool *garmoperatorv1beta1.Pool, instanceClient garmClient.InstanceClient) (ctrl.Result, error) {

@@ -240,6 +240,10 @@ spec:
     - jsonPath: .spec.minIdleRunners
       name: MinIdleRunners
       type: string
+    - jsonPath: .status.schedule.effectiveMinIdleRunners
+      name: EffectiveMinIdle
+      priority: 1
+      type: string
     - jsonPath: .spec.maxRunners
       name: MaxRunners
       type: string
@@ -349,6 +353,86 @@ spec:
                 type: integer
               runnerPrefix:
                 type: string
+              runnerSchedule:
+                description: RunnerSchedule defines optional weekly schedule overrides
+                  for minIdleRunners, maxRunners, and enabled.
+                properties:
+                  ranges:
+                    description: Ranges override baseline scaling settings; overlapping
+                      ranges resolve deterministically.
+                    items:
+                      description: |-
+                        RunnerScheduleRange is a start-inclusive, end-exclusive local time range.
+                        For overnight ranges, Days identifies the starting weekday.
+                        At least one override field (minIdleRunners, maxRunners, or enabled) must be set.
+                      properties:
+                        days:
+                          items:
+                            enum:
+                            - Monday
+                            - Tuesday
+                            - Wednesday
+                            - Thursday
+                            - Friday
+                            - Saturday
+                            - Sunday
+                            type: string
+                          maxItems: 7
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        enabled:
+                          description: Enabled optionally overrides spec.enabled during
+                            this range.
+                          type: boolean
+                        end:
+                          maxLength: 5
+                          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                          type: string
+                        maxRunners:
+                          description: MaxRunners optionally overrides spec.maxRunners
+                            during this range.
+                          minimum: 1
+                          type: integer
+                        minIdleRunners:
+                          description: MinIdleRunners optionally overrides spec.minIdleRunners
+                            during this range.
+                          minimum: 0
+                          type: integer
+                        start:
+                          maxLength: 5
+                          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                          type: string
+                      required:
+                      - days
+                      - end
+                      - start
+                      type: object
+                      x-kubernetes-validations:
+                      - message: start and end must differ
+                        rule: self.start != self.end
+                      - message: at least one of minIdleRunners, maxRunners, or enabled
+                          must be set
+                        rule: has(self.minIdleRunners) || has(self.maxRunners) ||
+                          has(self.enabled)
+                      - message: minIdleRunners must be less than or equal to maxRunners
+                        rule: '!has(self.minIdleRunners) || !has(self.maxRunners)
+                          || self.minIdleRunners <= self.maxRunners'
+                    maxItems: 100
+                    minItems: 1
+                    type: array
+                  timeZone:
+                    default: UTC
+                    description: TimeZone is an IANA timezone. When omitted, UTC is
+                      used.
+                    minLength: 1
+                    type: string
+                    x-kubernetes-validations:
+                    - message: timeZone must not be Local
+                      rule: self != 'Local'
+                required:
+                - ranges
+                type: object
               tags:
                 items:
                   type: string
@@ -432,6 +516,24 @@ spec:
                 type: string
               longRunningIdleRunners:
                 type: integer
+              schedule:
+                description: Schedule reports the effective scaling configuration
+                  when spec.runnerSchedule is configured.
+                properties:
+                  effectiveEnabled:
+                    type: boolean
+                  effectiveMaxRunners:
+                    type: integer
+                  effectiveMinIdleRunners:
+                    type: integer
+                  nextTransitionTime:
+                    format: date-time
+                    type: string
+                required:
+                - effectiveEnabled
+                - effectiveMaxRunners
+                - effectiveMinIdleRunners
+                type: object
               selector:
                 type: string
             required:

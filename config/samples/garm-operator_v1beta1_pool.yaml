@@ -21,6 +21,18 @@ spec:
   runnerPrefix: ""
   tags:
     - linux-amd64-ubuntu
+  runnerSchedule:
+    timeZone: UTC
+    ranges:
+      - days: [Monday, Tuesday, Wednesday, Thursday, Friday]
+        start: "08:00"
+        end: "18:00"
+        minIdleRunners: 4
+        maxRunners: 8
+      - days: [Saturday, Sunday]
+        start: "00:00"
+        end: "23:59"
+        enabled: false
 ---
 apiVersion: garm-operator.mercedes-benz.com/v1beta1
 kind: Pool
