@@ -323,10 +323,13 @@ generate-doctoc: mdtoc ## Generate documentation table of contents
 kind-cluster: kind ## Create a new kind cluster designed for local development
 	hack/kind-with-registry.sh
 
+.PHONY: clean-local-garm
+clean-local-garm: ## Clean up local garm-operator CRs and garm-server without deleting the kind cluster
+	hack/local-garm/cleanup.sh
+
 .PHONY: delete-kind-cluster
-delete-kind-cluster:
-	kind delete cluster --name garm-operator
-	docker kill kind-registry && docker rm kind-registry
+delete-kind-cluster: ## Clean up local CRs, delete the kind cluster, and remove kind-registry
+	hack/local-garm/cleanup.sh --all
 
 .PHONY: tilt-up
 tilt-up: kind-cluster ## Start tilt and build kind cluster

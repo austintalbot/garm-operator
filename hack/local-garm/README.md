@@ -50,3 +50,21 @@ Then log in using the credentials from `config/overlays/local/manager_patch.yaml
 ```bash
 kubectl --context kind-garm-operator -n garm-server exec -it deploy/garm-server -- /bin/garm-cli --help
 ```
+
+## Cleanup
+
+Reset test CRs and `garm-server` (keeping the `kind` cluster running):
+
+```bash
+./hack/local-garm/cleanup.sh
+# or: make clean-local-garm
+```
+
+Gracefully clean up CRs, delete the `garm-operator` kind cluster, and remove `kind-registry`:
+
+```bash
+./hack/local-garm/cleanup.sh --all
+# or: make delete-kind-cluster
+```
+
+Add `--prune-images` to also delete local `localhost:5000/garm:local` and `localhost:5000/controller` images, or `--force` to skip waiting on graceful CR deletion and immediately strip finalizers.
