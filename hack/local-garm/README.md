@@ -8,7 +8,7 @@ Builds your local `garm` working tree (including uncommitted changes) and deploy
 
 1. Start the kind cluster, local registry (`localhost:5000`), and `garm-operator` from the `garm-operator` repo root:
    ```bash
-   make tilt-up
+   task tilt-up
    ```
 
 ## Deploy `garm-server`
@@ -17,7 +17,8 @@ Builds your local `garm` working tree (including uncommitted changes) and deploy
 Best for testing API/CRD reconciliation (e.g., `Pool`, `ScaleSet`, `runnerSchedule`):
 
 ```bash
-./hack/local-garm/deploy.sh
+task garm-deploy
+# or: ./hack/local-garm/deploy.sh
 ```
 
 This registers a stateful `dummy` provider (`providerName: dummy` in your `Pool` / `ScaleSet` CRs).
@@ -26,7 +27,8 @@ This registers a stateful `dummy` provider (`providerName: dummy` in your `Pool`
 Builds `mercedes-benz/garm-provider-k8s` into the image and enables both `dummy` and `k8s` providers (runner pods launch in namespace `garm-runners`):
 
 ```bash
-./hack/local-garm/deploy.sh --with-k8s-provider
+task garm-deploy-k8s
+# or: ./hack/local-garm/deploy.sh --with-k8s-provider
 ```
 
 Use `providerName: k8s` and `flavor: default` in your `Pool` / `ScaleSet` CRs.
@@ -56,15 +58,15 @@ kubectl --context kind-garm-operator -n garm-server exec -it deploy/garm-server 
 Reset test CRs and `garm-server` (keeping the `kind` cluster running):
 
 ```bash
-./hack/local-garm/cleanup.sh
-# or: make clean-local-garm
+task clean-local-garm
+# or: ./hack/local-garm/cleanup.sh
 ```
 
 Gracefully clean up CRs, delete the `garm-operator` kind cluster, and remove `kind-registry`:
 
 ```bash
-./hack/local-garm/cleanup.sh --all
-# or: make delete-kind-cluster
+task delete-kind-cluster
+# or: ./hack/local-garm/cleanup.sh --all
 ```
 
 Add `--prune-images` to also delete local `localhost:5000/garm:local` and `localhost:5000/controller` images, or `--force` to skip waiting on graceful CR deletion and immediately strip finalizers.

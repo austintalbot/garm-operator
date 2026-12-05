@@ -1,0 +1,366 @@
+# SPDX-License-Identifier: MIT
+version: '3'
+
+vars:
+  IMG: '{{.IMG | default "controller:latest"}}'
+  ENVTEST_K8S_VERSION: '1.27.1'
+  CONTAINER_TOOL: '{{.CONTAINER_TOOL | default "docker"}}'
+  PLATFORMS: '{{.PLATFORMS | default "linux/arm64,linux/amd64,linux/s390x,linux/ppc64le"}}'
+  IGNORE_NOT_FOUND: '{{.IGNORE_NOT_FOUND | default "false"}}'
+
+  LOCALBIN: '{{.ROOT_DIR}}/bin'
+  KUBECTL: '{{.KUBECTL | default "kubectl"}}'
+  KUSTOMIZE: '{{.LOCALBIN}}/kustomize'
+  CONTROLLER_GEN: '{{.LOCALBIN}}/controller-gen'
+  CONVERSION_GEN: '{{.LOCALBIN}}/conversion-gen'
+  ENVTEST: '{{.LOCALBIN}}/setup-envtest'
+  GOLANGCI_LINT: '{{.LOCALBIN}}/golangci-lint'
+  MOCKGEN: '{{.LOCALBIN}}/mockgen'
+  GORELEASER: '{{.LOCALBIN}}/goreleaser'
+  MDTOC: '{{.LOCALBIN}}/mdtoc'
+  SLICE: '{{.LOCALBIN}}/kubectl-slice'
+  GOVULNCHECK: '{{.LOCALBIN}}/govulncheck'
+  KBOM: '{{.LOCALBIN}}/bom'
+  KIND: '{{.LOCALBIN}}/kind'
+
+  KUSTOMIZE_VERSION: 'v5.0.1'
+  CONTROLLER_TOOLS_VERSION: 'v0.23.0'
+  CONVERSION_GEN_VERSION: 'v0.36.5'
+  GOLANGCI_LINT_VERSION: 'v2.15.0'
+  MOCKGEN_VERSION: 'v0.4.0'
+  GORELEASER_VERSION: 'v1.21.0'
+  MDTOC_VERSION: 'v1.1.0'
+  SLICE_VERSION: 'v1.2.6'
+  KBOM_VERSION: 'v0.5.1'
+  KIND_VERSION: 'v0.30.0'
+  GOVULNCHECK_VERSION: 'v1.2.0'
+
+tasks:
+  default:
+    desc: Display available tasks
+    cmds:
+      - task --list
+
+  all:
+    desc: Build manager binary (default Makefile alias)
+    deps: [build]
+
+  # --- Development ---
+
+  manifests:
+    desc: Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects
+    deps: [controller-gen]
+    cmds:
+      - '{{.CONTROLLER_GEN}} rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases'
+
+  conversion:
+    desc: Generate API conversion functions
+    deps: [conversion-gen]
+    cmds:
+      - '{{.CONVERSION_GEN}} --go-header-file hack/boilerplate.go.txt --output-file zz_generated.conversion.go github.com/mercedes-benz/garm-operator/api/v1alpha1'
+
+  generate:
+    desc: Generate mock client and DeepCopy/DeepCopyInto/DeepCopyObject code
+    deps: [controller-gen, conversion, mockgen]
+    cmds:
+      - '{{.CONTROLLER_GEN}} object:headerFile="hack/boilerplate.go.txt" paths="./..."'
+      - go generate ./...
+
+  fmt:
+    desc: Run go fmt against code
+    cmds:
+      - go fmt ./...
+
+  vet:
+    desc: Run go vet against code
+    cmds:
+      - go vet ./...
+
+  test:
+    desc: Run unit and envtest suites
+    deps: [manifests, generate, fmt, vet, envtest]
+    cmds:
+      - KUBEBUILDER_ASSETS="$({{.ENVTEST}} use {{.ENVTEST_K8S_VERSION}} --bin-dir {{.LOCALBIN}} -p path)" go test ./... -coverprofile cover.out
+
+  # --- Build ---
+
+  build:
+    desc: Build manager binary
+    deps: [manifests, generate, fmt, vet]
+    cmds:
+      - go build -o bin/manager cmd/main.go
+
+  run:
+    desc: Run controller locally from your host
+    deps: [manifests, generate, fmt, vet]
+    cmds:
+      - go run ./cmd/main.go
+
+  docker-build:
+    desc: Build docker image with the manager
+    deps: [test]
+    cmds:
+      - '{{.CONTAINER_TOOL}} build -t {{.IMG}} .'
+
+  docker-push:
+    desc: Push docker image with the manager
+    cmds:
+      - '{{.CONTAINER_TOOL}} push {{.IMG}}'
+
+  docker-buildx:
+    desc: Build and push multi-platform docker image for the manager
+    deps: [test]
+    cmds:
+      - sed -e '1 s/\(^FROM\)/FROM --platform=\$\{BUILDPLATFORM\}/; t' -e ' 1,// s//FROM --platform=\$\{BUILDPLATFORM\}/' Dockerfile > Dockerfile.cross
+      - '{{.CONTAINER_TOOL}} buildx create --name project-v3-builder || true'
+      - '{{.CONTAINER_TOOL}} buildx use project-v3-builder'
+      - '{{.CONTAINER_TOOL}} buildx build --push --platform={{.PLATFORMS}} --tag {{.IMG}} -f Dockerfile.cross . || true'
+      - '{{.CONTAINER_TOOL}} buildx rm project-v3-builder || true'
+      - rm -f Dockerfile.cross
+
+  # --- Deployment ---
+
+  install:
+    desc: Install CRDs into the cluster specified in ~/.kube/config
+    deps: [manifests, kustomize]
+    cmds:
+      - '{{.KUSTOMIZE}} build config/crd | {{.KUBECTL}} apply -f -'
+
+  uninstall:
+    desc: Uninstall CRDs from the cluster (pass IGNORE_NOT_FOUND=true to ignore missing)
+    deps: [manifests, kustomize]
+    cmds:
+      - '{{.KUSTOMIZE}} build config/crd | {{.KUBECTL}} delete --ignore-not-found={{.IGNORE_NOT_FOUND}} -f -'
+
+  deploy:
+    desc: Deploy controller to the cluster specified in ~/.kube/config
+    deps: [manifests, kustomize]
+    cmds:
+      - cd config/manager && {{.KUSTOMIZE}} edit set image controller={{.IMG}}
+      - '{{.KUSTOMIZE}} build config/default | {{.KUBECTL}} apply -f -'
+
+  undeploy:
+    desc: Undeploy controller from the cluster (pass IGNORE_NOT_FOUND=true to ignore missing)
+    deps: [kustomize]
+    cmds:
+      - '{{.KUSTOMIZE}} build config/default | {{.KUBECTL}} delete --ignore-not-found={{.IGNORE_NOT_FOUND}} -f -'
+
+  # --- SBOM & Release ---
+
+  sbom:
+    desc: Generate SBOM
+    deps: [kbom]
+    cmds:
+      - mkdir -p tmp
+      - '{{.KBOM}} generate --output tmp/garm-operator.bom.spdx --format json .'
+
+  release:
+    desc: Create a new release with goreleaser
+    deps: [goreleaser]
+    cmds:
+      - '{{.GORELEASER}} release --clean'
+
+  release-manifests:
+    desc: Generate manifests for releasing
+    deps: [manifests, kustomize, slice]
+    cmds:
+      - mkdir -p tmp
+      - '{{.KUSTOMIZE}} build config/default > tmp/garm_operator_all.yaml'
+      - "sed -i'' -e 's@image: .*@image: {{.IMG}}@' tmp/garm_operator_all.yaml"
+      - '{{.SLICE}} -f tmp/garm_operator_all.yaml --include-kind CustomResourceDefinition --template "garm_operator_crds.yaml" -o tmp/'
+      - '{{.SLICE}} -f tmp/garm_operator_all.yaml --exclude-kind CustomResourceDefinition --template "garm_operator.yaml" -o tmp/'
+
+  # --- Lint / Verify / Docs ---
+
+  lint:
+    desc: Run golangci-lint
+    deps: [golangci-lint]
+    cmds:
+      - '{{.GOLANGCI_LINT}} run -v {{.GOLANGCI_LINT_EXTRA_ARGS}}'
+
+  lint-fix:
+    desc: Run golangci-lint with --fix
+    cmds:
+      - task: lint
+        vars:
+          GOLANGCI_LINT_EXTRA_ARGS: '--fix'
+
+  verify:
+    desc: Run all verification checks
+    cmds:
+      - task: verify-gen
+      - task: verify-manifests
+      - task: verify-doctoc
+      - task: verify-license
+      - task: verify-security
+
+  verify-license:
+    desc: Verify license headers
+    cmds:
+      - ./hack/verify-license.sh
+
+  verify-gen:
+    desc: Verify generated Go files are up to date
+    deps: [generate]
+    cmds:
+      - |
+        if ! git diff --quiet HEAD; then
+          git diff
+          echo "generated files are out of date, run: task generate"
+          exit 1
+        fi
+
+  verify-manifests:
+    desc: Verify kubebuilder generated manifests are up to date
+    deps: [manifests]
+    cmds:
+      - |
+        if ! git diff --quiet HEAD; then
+          git diff
+          echo "generated files are out of date, run: task manifests"
+          exit 1
+        fi
+
+  verify-doctoc:
+    desc: Verify markdown TOCs are up to date
+    deps: [generate-doctoc]
+    cmds:
+      - |
+        if ! git diff --quiet HEAD; then
+          git diff
+          echo "doctoc is out of date, run: task generate-doctoc"
+          exit 1
+        fi
+
+  verify-security:
+    desc: Run govulncheck security scan
+    deps: [govulncheck]
+    cmds:
+      - '{{.GOVULNCHECK}} ./...'
+      - echo "Security checks passed"
+
+  generate-doctoc:
+    desc: Generate documentation table of contents
+    deps: [mdtoc]
+    cmds:
+      - grep --include='*.md' -rl -e '<!-- toc -->' "$(git rev-parse --show-toplevel)" | xargs {{.MDTOC}} -inplace -max-depth 3
+
+  # --- Local Development ---
+
+  kind-cluster:
+    desc: Create a local kind cluster with registry
+    deps: [kind]
+    cmds:
+      - ./hack/kind-with-registry.sh
+
+  tilt-up:
+    desc: Create kind cluster (if needed) and start Tilt
+    deps: [kind-cluster]
+    cmds:
+      - tilt up
+
+  garm-deploy:
+    desc: Build and deploy local garm-server (dummy provider only)
+    cmds:
+      - ./hack/local-garm/deploy.sh {{.CLI_ARGS}}
+
+  garm-deploy-k8s:
+    desc: Build and deploy local garm-server with garm-provider-k8s enabled
+    cmds:
+      - ./hack/local-garm/deploy.sh --with-k8s-provider {{.CLI_ARGS}}
+
+  clean-local-garm:
+    desc: Clean up local garm-operator CRs and garm-server (keeps kind cluster)
+    cmds:
+      - ./hack/local-garm/cleanup.sh {{.CLI_ARGS}}
+
+  delete-kind-cluster:
+    desc: Gracefully clean up CRs, delete kind cluster, and remove kind-registry
+    cmds:
+      - ./hack/local-garm/cleanup.sh --all {{.CLI_ARGS}}
+
+  # --- Tool Binaries ---
+
+  localbin:
+    internal: true
+    cmds:
+      - mkdir -p {{.LOCALBIN}}
+    status:
+      - test -d {{.LOCALBIN}}
+
+  kustomize:
+    desc: Download kustomize locally if needed
+    deps: [localbin]
+    cmds:
+      - |
+        if test -x {{.KUSTOMIZE}} && ! {{.KUSTOMIZE}} version | grep -q {{.KUSTOMIZE_VERSION}}; then
+          echo "{{.KUSTOMIZE}} version is not expected {{.KUSTOMIZE_VERSION}}. Removing before installing."
+          rm -rf {{.KUSTOMIZE}}
+        fi
+        test -s {{.KUSTOMIZE}} || GOBIN={{.LOCALBIN}} GO111MODULE=on go install sigs.k8s.io/kustomize/kustomize/v5@{{.KUSTOMIZE_VERSION}}
+
+  controller-gen:
+    desc: Download controller-gen locally if needed
+    deps: [localbin]
+    cmds:
+      - test -s {{.CONTROLLER_GEN}} && {{.CONTROLLER_GEN}} --version | grep -q {{.CONTROLLER_TOOLS_VERSION}} || GOBIN={{.LOCALBIN}} go install sigs.k8s.io/controller-tools/cmd/controller-gen@{{.CONTROLLER_TOOLS_VERSION}}
+
+  conversion-gen:
+    desc: Download conversion-gen locally if needed
+    deps: [localbin]
+    cmds:
+      - test -s {{.CONVERSION_GEN}} || GOBIN={{.LOCALBIN}} go install k8s.io/code-generator/cmd/conversion-gen@{{.CONVERSION_GEN_VERSION}}
+
+  envtest:
+    desc: Download setup-envtest locally if needed
+    deps: [localbin]
+    cmds:
+      - test -s {{.ENVTEST}} || GOBIN={{.LOCALBIN}} go install sigs.k8s.io/controller-runtime/tools/setup-envtest@latest
+
+  golangci-lint:
+    desc: Download golangci-lint locally if needed
+    deps: [localbin]
+    cmds:
+      - test -s {{.GOLANGCI_LINT}} && {{.GOLANGCI_LINT}} --version | grep -q {{.GOLANGCI_LINT_VERSION}} || GOBIN={{.LOCALBIN}} go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_LINT_VERSION}}
+
+  mockgen:
+    desc: Download mockgen locally if needed
+    deps: [localbin]
+    cmds:
+      - test -s {{.MOCKGEN}} && {{.MOCKGEN}} -version | grep -q {{.MOCKGEN_VERSION}} || GOBIN={{.LOCALBIN}} go install go.uber.org/mock/mockgen@{{.MOCKGEN_VERSION}}
+
+  goreleaser:
+    desc: Download goreleaser locally if needed
+    deps: [localbin]
+    cmds:
+      - test -s {{.GORELEASER}} && {{.GORELEASER}} --version | grep -q {{.GORELEASER_VERSION}} || GOBIN={{.LOCALBIN}} go install github.com/goreleaser/goreleaser@{{.GORELEASER_VERSION}}
+
+  mdtoc:
+    desc: Download mdtoc locally if needed
+    deps: [localbin]
+    cmds:
+      - test -s {{.MDTOC}} || GOBIN={{.LOCALBIN}} go install sigs.k8s.io/mdtoc@{{.MDTOC_VERSION}}
+
+  slice:
+    desc: Download kubectl-slice locally if needed
+    deps: [localbin]
+    cmds:
+      - test -s {{.SLICE}} && {{.SLICE}} --version | grep -q {{.SLICE_VERSION}} || GOBIN={{.LOCALBIN}} go install github.com/patrickdappollonio/kubectl-slice@{{.SLICE_VERSION}}
+
+  govulncheck:
+    desc: Download govulncheck locally if needed
+    deps: [localbin]
+    cmds:
+      - test -s {{.GOVULNCHECK}} && {{.GOVULNCHECK}} -version | grep -q {{.GOVULNCHECK_VERSION}} || GOBIN={{.LOCALBIN}} go install golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}}
+
+  kbom:
+    desc: Download bom locally if needed
+    deps: [localbin]
+    cmds:
+      - test -s {{.KBOM}} && {{.KBOM}} version | grep -q {{.KBOM_VERSION}} || GOBIN={{.LOCALBIN}} go install sigs.k8s.io/bom/cmd/bom@{{.KBOM_VERSION}}
+
+  kind:
+    desc: Download kind locally if needed
+    deps: [localbin]
+    cmds:
+      - test -s {{.KIND}} && {{.KIND}} version | grep -q {{.KIND_VERSION}} || GOBIN={{.LOCALBIN}} go install sigs.k8s.io/kind@{{.KIND_VERSION}}
