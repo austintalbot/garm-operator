@@ -15,3 +15,4 @@ spec:
             - --operator-watch-namespace=garm-operator-system
             - --operator-min-idle-runners-age=1m
             - --operator-runner-reconciliation=true
+            - --operator-sync-period=15s

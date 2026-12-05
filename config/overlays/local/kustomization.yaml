@@ -9,3 +9,18 @@ images:
 
 patches:
   - path: manager_patch.yaml
+  - target:
+      kind: Role
+      name: manager-role
+    patch: |-
+      - op: add
+        path: /rules/-
+        value:
+          apiGroups:
+            - ""
+            - events.k8s.io
+          resources:
+            - events
+          verbs:
+            - create
+            - patch

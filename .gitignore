@@ -28,3 +28,4 @@ Dockerfile.cross
 tmp/*
 
 dist/
+hack/local-garm/sample-crs.yaml

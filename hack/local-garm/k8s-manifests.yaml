@@ -1,0 +1,209 @@
+# SPDX-License-Identifier: MIT
+#
+# In-cluster garm-server manifests for the local kind cluster (`kind-garm-operator`).
+# Matches the URL and credentials configured in config/overlays/local/manager_patch.yaml:
+#   http://garm-server.garm-server.svc.cluster.local:9997
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: garm-server
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: garm-runners
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: garm-server
+  namespace: garm-server
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: garm-provider-k8s
+  namespace: garm-runners
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "secrets", "configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: garm-provider-k8s
+  namespace: garm-runners
+subjects:
+  - kind: ServiceAccount
+    name: garm-server
+    namespace: garm-server
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: garm-provider-k8s
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garm-config
+  namespace: garm-server
+data:
+  config-dummy.toml: |
+    [default]
+    enable_webhook_management = false
+
+    [logging]
+    enable_log_streamer = true
+    log_format = "text"
+    log_level = "debug"
+    log_source = false
+
+    [metrics]
+    enable = true
+    disable_auth = true
+
+    [jwt_auth]
+    secret = "W4tN8qB2mV9xK5zP1rL7jC3hG6fY0sQd"
+    time_to_live = "8760h"
+
+    [apiserver]
+      bind = "0.0.0.0"
+      port = 9997
+      use_tls = false
+      [apiserver.webui]
+        enable = true
+
+    [database]
+      backend = "sqlite3"
+      passphrase = "k9Xm2pQ7vL4nR8wZ3jF6bT1yH5cD0gNs"
+      [database.sqlite3]
+        db_file = "/var/lib/garm/garm.db"
+
+    [[provider]]
+      name = "dummy"
+      provider_type = "external"
+      description = "Local stateful dummy provider (no real pods/VMs)"
+      [provider.external]
+        provider_executable = "/opt/garm/providers.d/garm-provider-dummy"
+        config_file = ""
+
+  config-k8s.toml: |
+    [default]
+    enable_webhook_management = false
+
+    [logging]
+    enable_log_streamer = true
+    log_format = "text"
+    log_level = "debug"
+    log_source = false
+
+    [metrics]
+    enable = true
+    disable_auth = true
+
+    [jwt_auth]
+    secret = "W4tN8qB2mV9xK5zP1rL7jC3hG6fY0sQd"
+    time_to_live = "8760h"
+
+    [apiserver]
+      bind = "0.0.0.0"
+      port = 9997
+      use_tls = false
+      [apiserver.webui]
+        enable = true
+
+    [database]
+      backend = "sqlite3"
+      passphrase = "k9Xm2pQ7vL4nR8wZ3jF6bT1yH5cD0gNs"
+      [database.sqlite3]
+        db_file = "/var/lib/garm/garm.db"
+
+    [[provider]]
+      name = "dummy"
+      provider_type = "external"
+      description = "Local stateful dummy provider (no real pods/VMs)"
+      [provider.external]
+        provider_executable = "/opt/garm/providers.d/garm-provider-dummy"
+        config_file = ""
+
+    [[provider]]
+      name = "k8s"
+      provider_type = "external"
+      description = "Local Kubernetes provider (garm-provider-k8s)"
+      [provider.external]
+        provider_executable = "/opt/garm/providers.d/garm-provider-k8s"
+        config_file = "/etc/garm/garm-provider-k8s.yaml"
+        environment_variables = ["KUBERNETES_"]
+
+  garm-provider-k8s.yaml: |
+    kubeConfigPath: ""
+    runnerNamespace: "garm-runners"
+    flavors:
+      - name: default
+        requests:
+          cpu: "500m"
+          memory: "512Mi"
+        limits:
+          cpu: "1000m"
+          memory: "1Gi"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: garm-server
+  namespace: garm-server
+  labels:
+    app: garm-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: garm-server
+  template:
+    metadata:
+      labels:
+        app: garm-server
+    spec:
+      serviceAccountName: garm-server
+      containers:
+        - name: garm-server
+          image: localhost:5000/garm:local
+          imagePullPolicy: Always
+          args:
+            - --config
+            - /etc/garm/config-dummy.toml
+          ports:
+            - name: http
+              containerPort: 9997
+          volumeMounts:
+            - name: config
+              mountPath: /etc/garm
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/garm
+          readinessProbe:
+            tcpSocket:
+              port: 9997
+            initialDelaySeconds: 2
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: garm-config
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: garm-server
+  namespace: garm-server
+spec:
+  selector:
+    app: garm-server
+  ports:
+    - name: http
+      port: 9997
+      targetPort: 9997

@@ -36,9 +36,11 @@ k8s_resource(
         'pools.garm-operator.mercedes-benz.com:customresourcedefinition',
         'runners.garm-operator.mercedes-benz.com:customresourcedefinition',
         'repositories.garm-operator.mercedes-benz.com:customresourcedefinition',
+        'scalesets.garm-operator.mercedes-benz.com:customresourcedefinition',
         'garmserverconfigs.garm-operator.mercedes-benz.com:customresourcedefinition',
         'githubcredentials.garm-operator.mercedes-benz.com:customresourcedefinition',
         'githubendpoints.garm-operator.mercedes-benz.com:customresourcedefinition',
+        'garm-operator-kube-state-metrics-config:configmap',
         'garm-operator-controller-manager:serviceaccount',
         'garm-operator-leader-election-role:role',
         'garm-operator-manager-role:clusterrole',
@@ -55,4 +57,11 @@ k8s_resource(
 
 docker_build('localhost:5000/controller', '.', 
     ignore=['.github', 'config', 'docs', 'hack', '*.md']
+)
+
+local_resource(
+    'garm-server-port-forward',
+    serve_cmd='sh -c "while true; do kubectl --context kind-garm-operator -n garm-server port-forward svc/garm-server 9997:9997; sleep 2; done"',
+    links=['http://localhost:9997/ui/'],
+    labels=['garm-server'],
 )
