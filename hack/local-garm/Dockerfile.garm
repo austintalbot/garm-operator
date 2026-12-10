@@ -1,14 +1,29 @@
 # SPDX-License-Identifier: MIT
 #
 # Lightweight local Dockerfile for building garm + garm-cli directly from your
-# local working tree (including uncommitted changes) without building the webapp
-# or unrelated cloud providers.
+# local working tree (including uncommitted changes), plus the local mock Entra
+# OIDC server. Set BUILD_WEBAPP=true to also rebuild the SvelteKit WebUI.
 #
 # Build context must be the root of the local `garm` repository, with
-# `garm-provider-dummy.sh` passed via `--build-context localgarm=...`.
+# `hack/local-garm` passed via `--build-context localgarm=...`.
+
+ARG BUILD_WEBAPP=false
+
+FROM docker.io/node:lts-alpine AS webapp-true
+WORKDIR /build/webapp
+COPY webapp/package.json webapp/package-lock.json ./
+RUN npm ci
+COPY webapp/ ./
+RUN npm run build && mkdir -p /out && cp -r build/* /out/
+
+FROM docker.io/alpine:3.21 AS webapp-false
+RUN mkdir -p /out
+
+FROM webapp-${BUILD_WEBAPP} AS webapp-assets
 
 FROM docker.io/golang:alpine AS builder
 
+ARG BUILD_WEBAPP=false
 ARG INCLUDE_K8S_PROVIDER=false
 ARG K8S_PROVIDER_REF=main
 
@@ -16,6 +31,11 @@ RUN apk add --no-cache musl-dev gcc g++ make git linux-headers
 
 WORKDIR /build/garm
 COPY . .
+
+RUN if [ "${BUILD_WEBAPP}" = "true" ]; then \
+      rm -rf /build/garm/webapp/assets/_app /build/garm/webapp/assets/assets /build/garm/webapp/assets/index.html /build/garm/webapp/assets/*.png; \
+    fi
+COPY --from=webapp-assets /out/ /build/garm/webapp/assets/
 
 RUN GARM_VERSION="$(git describe --tags --match='v[0-9]*' --dirty --always 2>/dev/null || echo v0.99.0-local)" \
     && case "${GARM_VERSION}" in v*) ;; *) GARM_VERSION="v0.99.0-${GARM_VERSION}" ;; esac \
@@ -27,6 +47,9 @@ RUN GARM_VERSION="$(git describe --tags --match='v[0-9]*' --dirty --always 2>/de
       -tags osusergo,netgo,sqlite_omit_load_extension \
       -ldflags "-s -w -X github.com/cloudbase/garm/util/appdefaults.Version=${GARM_VERSION}" \
       ./cmd/garm-cli
+
+COPY --from=localgarm mock-oidc.go /build/mock-oidc.go
+RUN CGO_ENABLED=0 go build -ldflags "-s -w" -o /bin/mock-oidc /build/mock-oidc.go
 
 RUN mkdir -p /opt/garm/providers.d
 RUN if [ "${INCLUDE_K8S_PROVIDER}" = "true" ]; then \
@@ -43,9 +66,10 @@ RUN apk add --no-cache ca-certificates bash jq \
 
 COPY --from=builder /bin/garm /bin/garm
 COPY --from=builder /bin/garm-cli /bin/garm-cli
+COPY --from=builder /bin/mock-oidc /bin/mock-oidc
 COPY --from=builder /opt/garm/providers.d/ /opt/garm/providers.d/
 COPY --from=localgarm garm-provider-dummy.sh /opt/garm/providers.d/garm-provider-dummy
 RUN chmod +x /opt/garm/providers.d/garm-provider-dummy
 
-EXPOSE 9997
+EXPOSE 9997 5556
 ENTRYPOINT ["/bin/garm", "--config", "/etc/garm/config.toml"]

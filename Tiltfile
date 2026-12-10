@@ -10,7 +10,7 @@ allow_k8s_contexts('kind-garm-operator')
 # as the plugin has already well written readiness checks we can use it to wait for
 deploy_cert_manager(
     kind_cluster_name='garm-operator', # just for security reasons ;-)
-    version='v1.15.3' # the version of cert-manager to deploy
+    version='v1.21.3' # the version of cert-manager to deploy
 )
 
 # mode could be either 'local' or 'debug'
@@ -61,7 +61,7 @@ docker_build('localhost:5000/controller', '.',
 
 local_resource(
     'garm-server-port-forward',
-    serve_cmd='sh -c "while true; do kubectl --context kind-garm-operator -n garm-server port-forward svc/garm-server 9997:9997; sleep 2; done"',
-    links=['http://localhost:9997/ui/'],
+    serve_cmd='sh -c "while true; do kubectl --context kind-garm-operator -n garm-server port-forward svc/garm-server 9997:9997 5556:5556; sleep 2; done"',
+    links=['http://localhost:9997/ui/', 'http://localhost:5556/.well-known/openid-configuration'],
     labels=['garm-server'],
 )

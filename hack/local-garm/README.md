@@ -33,6 +33,25 @@ task garm-deploy-k8s
 
 Use `providerName: k8s` and `flavor: default` in your `Pool` / `ScaleSet` CRs.
 
+### Rebuilding the SvelteKit WebUI
+
+By default, `deploy.sh` skips rebuilding `../garm/webapp` so Go-only rebuilds stay fast. Pass `--build-webapp` whenever you change WebUI code:
+
+```bash
+task garm-deploy -- --build-webapp
+# or: ./hack/local-garm/deploy.sh --build-webapp
+```
+
+### Mock Microsoft Entra ID (OIDC)
+
+`garm-server` runs with a lightweight `mock-oidc` sidecar on port `5556` (`issuer_url = "http://localhost:5556"`) and `[entra_auth]` enabled (`allowed_groups = ["garm-users"]`, `admin_groups = ["garm-admins"]`).
+
+1. Open `http://localhost:9997/ui/login` and click **Sign in with Microsoft Entra ID**.
+2. Choose a persona on the mock Entra login page (or enter custom email/groups):
+   - **Entra Admin** (`entra-admin@local.dev`, groups: `garm-admins, garm-users`) — full admin access.
+   - **Entra Non-Admin User** (`entra-user@local.dev`, groups: `garm-users`) — logs in, non-admin.
+   - **Unauthorized Outsider** (`outsider@local.dev`, no groups) — rejected with `403`.
+
 ## Iterating on `garm` changes
 
 After editing files in `/Users/austintalbot/src/garm`, re-run `./hack/local-garm/deploy.sh` (with `--with-k8s-provider` if using k8s runners). It rebuilds `localhost:5000/garm:local`, pushes to the kind registry, and restarts `deploy/garm-server`.
@@ -44,7 +63,7 @@ Note: `garm-server` uses an `emptyDir` SQLite DB, so restarting the pod gives a 
 Port-forward `garm-server`:
 
 ```bash
-kubectl --context kind-garm-operator -n garm-server port-forward svc/garm-server 9997:9997
+kubectl --context kind-garm-operator -n garm-server port-forward svc/garm-server 9997:9997 5556:5556
 ```
 
 Then log in using the credentials from `config/overlays/local/manager_patch.yaml` (or run `garm-cli` directly inside the pod):

@@ -13,6 +13,7 @@ GARM_REPO_DIR="${GARM_REPO_DIR:-$(cd "${OPERATOR_ROOT}/../garm" 2>/dev/null && p
 KUBE_CONTEXT="${KUBE_CONTEXT:-kind-garm-operator}"
 IMAGE="${IMAGE:-localhost:5000/garm:local}"
 INCLUDE_K8S_PROVIDER="false"
+BUILD_WEBAPP="false"
 SKIP_BUILD="false"
 
 usage() {
@@ -22,6 +23,8 @@ Usage: $(basename "$0") [options]
 Options:
   --with-k8s-provider   Build garm-provider-k8s into the image and enable both
                         'dummy' and 'k8s' providers in garm-server.
+  --build-webapp        Rebuild the SvelteKit WebUI from ../garm/webapp and
+                        embed it into the garm binary (slower; opt-in).
   --garm-dir <path>     Path to local garm repository (default: ../garm).
   --skip-build          Skip docker build/push and only apply manifests.
   -h, --help            Show this help message.
@@ -32,6 +35,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --with-k8s-provider)
       INCLUDE_K8S_PROVIDER="true"
+      shift
+      ;;
+    --build-webapp)
+      BUILD_WEBAPP="true"
       shift
       ;;
     --garm-dir)
@@ -68,11 +75,12 @@ if ! kubectl config get-contexts "${KUBE_CONTEXT}" >/dev/null 2>&1; then
 fi
 
 if [[ "${SKIP_BUILD}" != "true" ]]; then
-  echo "==> Building ${IMAGE} from ${GARM_REPO_DIR} (INCLUDE_K8S_PROVIDER=${INCLUDE_K8S_PROVIDER})"
+  echo "==> Building ${IMAGE} from ${GARM_REPO_DIR} (INCLUDE_K8S_PROVIDER=${INCLUDE_K8S_PROVIDER}, BUILD_WEBAPP=${BUILD_WEBAPP})"
   DOCKER_BUILDKIT=1 docker build \
     -f "${SCRIPT_DIR}/Dockerfile.garm" \
     --build-context "localgarm=${SCRIPT_DIR}" \
     --build-arg "INCLUDE_K8S_PROVIDER=${INCLUDE_K8S_PROVIDER}" \
+    --build-arg "BUILD_WEBAPP=${BUILD_WEBAPP}" \
     -t "${IMAGE}" \
     "${GARM_REPO_DIR}"
 
@@ -100,4 +108,5 @@ echo ""
 echo "garm-server is ready (config: ${CONFIG_FILE})."
 echo "  - Operator URL:  http://garm-server.garm-server.svc.cluster.local:9997"
 echo "  - Logs:          kubectl --context ${KUBE_CONTEXT} -n garm-server logs -f deploy/garm-server"
-echo "  - Port-forward:  kubectl --context ${KUBE_CONTEXT} -n garm-server port-forward svc/garm-server 9997:9997"
+echo "  - Port-forward:  kubectl --context ${KUBE_CONTEXT} -n garm-server port-forward svc/garm-server 9997:9997 5556:5556"
+echo "  - Mock Entra UI: http://localhost:5556/.well-known/openid-configuration"
